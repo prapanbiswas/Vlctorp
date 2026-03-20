@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VLC TOTP Receiver</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@300;400;500&display=swap');
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  :root {
+    --bg:     #0a0a0a;
+    --card:   #111111;
+    --line:   #1e1e1e;
+    --green:  #00e676;
+    --red:    #ff1744;
+    --dim:    #333;
+    --muted:  #555;
+    --text:   #ccc;
+    --mono:   'IBM Plex Mono', monospace;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--mono);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 32px 16px 48px;
+    gap: 16px;
+  }
+
+  /* ── header ── */
+  h1 {
+    font-size: 11px;
+    font-weight: 400;
+    letter-spacing: 5px;
+    color: var(--muted);
+    text-transform: uppercase;
+  }
+
+  /* ── camera box ── */
+  #cam-wrap {
+    width: 100%;
+    max-width: 480px;
+    aspect-ratio: 4/3;
+    background: #000;
+    border: 1px solid var(--line);
+    position: relative;
+    overflow: hidden;
+  }
+
+  #video  { position: absolute; opacity: 0; pointer-events: none; }
+  #canvas { width: 100%; height: 100%; display: block; object-fit: cover; }
+
+  /* crosshair */
+  #crosshair {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+  }
+  #crosshair-inner {
+    width: 80px;
+    height: 80px;
+    position: relative;
+  }
+  .ch-corner {
+    position: absolute;
+    width: 14px; height: 14px;
+    border-color: rgba(0,230,118,.5);
+    border-style: solid;
+  }
+  .ch-corner.tl { top:0; left:0;  border-width: 1px 0 0 1px; }
+  .ch-corner.tr { top:0; right:0; border-width: 1px 1px 0 0; }
+  .ch-corner.bl { bottom:0; left:0;  border-width: 0 0 1px 1px; }
+  .ch-corner.br { bottom:0; right:0; border-width: 0 1px 1px 0; }
+
+  /* start overlay */
+  #overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    background: #000;
+  }
+  #overlay p {
+    font-size: 10px;
+    letter-spacing: 2px;
+    color: var(--muted);
+  }
+  #start-btn {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 3px;
+    padding: 9px 22px;
+    background: none;
+    border: 1px solid var(--green);
+    color: var(--green);
+    cursor: pointer;
+    transition: background .15s;
+  }
+  #start-btn:hover { background: rgba(0,230,118,.07); }
+
+  /* ── status row ── */
+  #status-row {
+    width: 100%;
+    max-width: 480px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 10px;
+    letter-spacing: 2px;
+    color: var(--muted);
+    border-top: 1px solid var(--line);
+    padding-top: 10px;
+  }
+
+  #led-indicator {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  #led-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--dim);
+    transition: background .08s, box-shadow .08s;
+  }
+  #led-dot.on {
+    background: var(--green);
+    box-shadow: 0 0 6px var(--green);
+  }
+
+  #state-txt { color: var(--dim); }
+
+  /* ── TOTP output ── */
+  #totp-section {
+    width: 100%;
+    max-width: 480px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    padding: 24px 20px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  #totp-label {
+    font-size: 9px;
+    letter-spacing: 4px;
+    color: var(--muted);
+  }
+
+  #totp-code {
+    font-size: 52px;
+    font-weight: 300;
+    letter-spacing: 12px;
+    color: var(--dim);
+    line-height: 1;
+    transition: color .3s;
+    min-height: 60px;
+    display: flex;
+    align-items: center;
+  }
+  #totp-code.active {
+    color: var(--green);
+    text-shadow: 0 0 20px rgba(0,230,118,.3);
+  }
+
+  #totp-meta {
+    font-size: 9px;
+    letter-spacing: 2px;
+    color: var(--dim);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 4px;
+  }
+
+  #copy-btn {
+    font-family: var(--mono);
+    font-size: 9px;
+    letter-spacing: 2px;
+    padding: 4px 10px;
+    background: none;
+    border: 1px solid var(--dim);
+    color: var(--muted);
+    cursor: pointer;
+    transition: all .15s;
+    display: none;
+  }
+  #copy-btn.visible { display: inline; }
+  #copy-btn:hover { border-color: var(--green); color: var(--green); }
+
+  /* ── pass pips ── */
+  #pass-row {
+    width: 100%;
+    max-width: 480px;
+    display: flex;
+    gap: 4px;
+  }
+  .pip {
+    flex: 1;
+    height: 2px;
+    background: var(--dim);
+    transition: background .2s;
+  }
+  .pip.active { background: #ff9100; }
+  .pip.done   { background: var(--green); }
+
+  /* ── reset ── */
+  #reset-btn {
+    font-family: var(--mono);
+    font-size: 9px;
+    letter-spacing: 3px;
+    padding: 7px 18px;
+    background: none;
+    border: 1px solid var(--dim);
+    color: var(--muted);
+    cursor: pointer;
+    transition: all .15s;
+    display: none;
+  }
+  #reset-btn.visible { display: inline; }
+  #reset-btn:hover { border-color: var(--red); color: var(--red); }
+</style>
+</head>
+<body>
+
+<h1>VLC TOTP Receiver</h1>
+
+<!-- Camera -->
+<div id="cam-wrap">
+  <div id="overlay">
+    <p>POINT CAMERA AT ESP32 LED</p>
+    <button id="start-btn" onclick="startCamera()">START CAMERA</button>
+  </div>
+  <video id="video" autoplay playsinline muted></video>
+  <canvas id="canvas"></canvas>
+  <div id="crosshair">
+    <div id="crosshair-inner">
+      <div class="ch-corner tl"></div>
+      <div class="ch-corner tr"></div>
+      <div class="ch-corner bl"></div>
+      <div class="ch-corner br"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Status -->
+<div id="status-row">
+  <div id="led-indicator">
+    <div id="led-dot"></div>
+    <span id="led-label">LED OFF</span>
+  </div>
+  <span id="state-txt">IDLE</span>
+</div>
+
+<!-- Pass progress -->
+<div id="pass-row">
+  <div class="pip" id="pip0"></div>
+  <div class="pip" id="pip1"></div>
+  <div class="pip" id="pip2"></div>
+</div>
+
+<!-- TOTP Output -->
+<div id="totp-section">
+  <div id="totp-label">TOTP CODE</div>
+  <div id="totp-code">------</div>
+  <div id="totp-meta">
+    <span id="totp-time">--</span>
+    <button id="copy-btn" onclick="copyCode()">COPY</button>
+  </div>
+</div>
+
+<button id="reset-btn" onclick="reset()">↺ RESET</button>
+
+<script>
+// ─── Constants (must match firmware) ───────────────────────────
+const BIT_RATE        = 10;           // bits per second
+const HALF_PERIOD_S   = 1 / BIT_RATE / 2;  // 50ms
+const PRE_ON_MIN      = 2.5;
+const PRE_OFF_MIN     = 0.7;
+const FEC_BITS        = 70;
+const MANC_SAMPLES    = 140;
+const REPEATS         = 3;
+const GAP_S           = 0.6;
+
+// HSV detection (ESP32 blue LED)
+const HUE_LO = 195, HUE_HI = 255;
+const SAT_LO = 0.18, VAL_LO = 0.40;
+const BRIGHT_THR = 0.95;
+const LED_PX_MIN = 5;
+
+// ─── State ─────────────────────────────────────────────────────
+const S = { WAIT:'WAIT', PRE_ON:'PRE_ON', PRE_OFF:'PRE_OFF', READ:'READ', GAP:'GAP', DONE:'DONE' };
+let state = S.WAIT, stateAt = 0;
+let t0 = 0, hpIdx = 0;
+let samples = [], winVotes = [], rawPasses = [], pass = 0;
+let lastTotp = null;
+
+// ─── Camera ────────────────────────────────────────────────────
+const video  = document.getElementById('video');
+const canvas = document.getElementById('canvas');
+const ctx    = canvas.getContext('2d', { willReadFrequently: true });
+let rafId = null, prevT = 0, fps = 0;
+
+async function startCamera() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video:{ width:640, height:480, frameRate:30 }, audio:false });
+    video.srcObject = stream;
+    await video.play();
+    document.getElementById('overlay').style.display = 'none';
+    document.getElementById('reset-btn').classList.add('visible');
+    rafId = requestAnimationFrame(frame);
+  } catch(e) {
+    alert('Camera error: ' + e.message);
+  }
+}
+
+function frame(now) {
+  rafId = requestAnimationFrame(frame);
+  if (!video.videoWidth) return;
+
+  const dt = (now - prevT) / 1000; prevT = now;
+  if (dt > 0) fps = fps * 0.9 + (1/dt) * 0.1;
+
+  canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+  ctx.drawImage(video, 0, 0);
+
+  // Sample centre region
+  const cw = canvas.width, ch = canvas.height;
+  const rs = Math.min(cw,ch) * 0.18 | 0;
+  const rx = (cw/2 - rs/2)|0, ry = (ch/2 - rs/2)|0;
+  const idata = ctx.getImageData(rx, ry, rs, rs);
+  const ledOn = detectLED(idata.data, rs*rs);
+
+  updateLED(ledOn);
+  tick(ledOn, now/1000);
+}
+
+// ─── LED Detection ─────────────────────────────────────────────
+function rgbToHsv(r,g,b) {
+  r/=255; g/=255; b/=255;
+  const mx=Math.max(r,g,b), mn=Math.min(r,g,b), d=mx-mn;
+  let h=0;
+  if(d){
+    if(mx===r)       h=60*(((g-b)/d)%6);
+    else if(mx===g)  h=60*((b-r)/d+2);
+    else             h=60*((r-g)/d+4);
+  }
+  if(h<0)h+=360;
+  return [h, mx?d/mx:0, mx];
+}
+
+function detectLED(data, total) {
+  let blue=0, bright=0;
+  for(let i=0;i<total*4;i+=4){
+    const [h,s,v]=rgbToHsv(data[i],data[i+1],data[i+2]);
+    if(h>=HUE_LO&&h<=HUE_HI&&s>=SAT_LO&&v>=VAL_LO) blue++;
+    if(v>=BRIGHT_THR) bright++;
+  }
+  return blue>=LED_PX_MIN || bright>=LED_PX_MIN;
+}
+
+// ─── State Machine ─────────────────────────────────────────────
+function tick(on, t) {
+  const dur = t - stateAt;
+  switch(state) {
+    case S.WAIT:
+      if(on) go(S.PRE_ON, t);
+      break;
+    case S.PRE_ON:
+      if(!on) {
+        if(dur>=PRE_ON_MIN) { go(S.PRE_OFF,t); }
+        else go(S.WAIT,t);
+      }
+      break;
+    case S.PRE_OFF:
+      if(dur>=PRE_OFF_MIN && on) {
+        t0=t; hpIdx=0; samples=[]; winVotes=[]; rawPasses=[]; pass=0;
+        go(S.READ,t);
+      } else if(dur>6) go(S.WAIT,t);
+      break;
+    case S.READ:
+      winVotes.push(on?1:0);
+      const idx = Math.floor((t-t0)/HALF_PERIOD_S);
+      if(idx > hpIdx) {
+        const ones=winVotes.filter(x=>x).length;
+        samples.push(ones>=winVotes.length-ones?1:0);
+        winVotes=[]; hpIdx=idx;
+      }
+      if(samples.length>=MANC_SAMPLES) finalize(t);
+      break;
+    case S.GAP:
+      if(dur>=GAP_S*0.8) {
+        samples=[]; winVotes=[]; go(S.READ,t);
+      }
+      break;
+    case S.DONE:
+      break;
+  }
+}
+
+function go(s,t) { state=s; stateAt=t; setStateTxt(s); }
+
+// ─── Decoder ───────────────────────────────────────────────────
+function finalize(t) {
+  // Tier 1
+  const r1 = tryDecode(samples.slice());
+  if(r1) return succeed(r1,t);
+
+  rawPasses.push(samples.slice()); pass++;
+  updatePips();
+
+  // Tier 2: individual stored passes
+  for(const p of rawPasses){ const r=tryDecode(p); if(r) return succeed(r,t); }
+
+  // Tier 3: soft combine
+  if(rawPasses.length>=2){
+    const r3=softCombine(); if(r3) return succeed(r3,t);
+  }
+
+  if(pass<REPEATS){
+    const pkgT=FEC_BITS*2*HALF_PERIOD_S;
+    t0=t0+pkgT+GAP_S; hpIdx=0; samples=[]; winVotes=[];
+    go(S.GAP,t);
+  } else {
+    reset();
+  }
+}
+
+function tryDecode(smp) {
+  const bits=manchDecode(smp);
+  const [pay,]=fecDecode(bits);
+  const [v,]=validate(pay);
+  return v!==null ? String(v).padStart(6,'0') : null;
+}
+
+function softCombine() {
+  const n=rawPasses.length, len=MANC_SAMPLES;
+  const combined=[];
+  for(let i=0;i<len;i++){
+    const votes=rawPasses.map(p=>p[i]??-1).filter(x=>x!==-1);
+    if(!votes.length){combined.push(0);continue;}
+    const ones=votes.filter(x=>x===1).length;
+    combined.push(ones>votes.length-ones?1:ones<votes.length-ones?0:votes[0]);
+  }
+  return tryDecode(combined);
+}
+
+function succeed(totp, t) {
+  lastTotp=totp;
+  go(S.DONE,t);
+  showTotp(totp);
+  // mark all pips done
+  [0,1,2].forEach(i=>{ const p=document.getElementById('pip'+i); p.className='pip done'; });
+}
+
+// ─── Manchester ────────────────────────────────────────────────
+function manchDecode(smp) {
+  const out=[];
+  for(let i=0;i<smp.length-1;i+=2){
+    const a=smp[i],b=smp[i+1];
+    if(a===1&&b===0) out.push(0);
+    else if(a===0&&b===1) out.push(1);
+    else out.push(-1);
+  }
+  return out;
+}
+
+// ─── Hamming(7,4) ──────────────────────────────────────────────
+const POS2BIT={1:6,2:5,3:4,4:3,5:2,6:1,7:0};
+function hammingDec(cw) {
+  let p1=(cw>>6)&1,p2=(cw>>5)&1,d1=(cw>>4)&1,p4=(cw>>3)&1,d2=(cw>>2)&1,d3=(cw>>1)&1,d4=cw&1;
+  const e=(p4^d2^d3^d4)*4+(p2^d1^d3^d4)*2+(p1^d1^d2^d4);
+  if(e&&POS2BIT[e]!==undefined){
+    cw^=(1<<POS2BIT[e]);
+    d1=(cw>>4)&1;d2=(cw>>2)&1;d3=(cw>>1)&1;d4=cw&1;
+  }
+  return (d1<<3)|(d2<<2)|(d3<<1)|d4;
+}
+
+// ─── FEC Decode ────────────────────────────────────────────────
+function fecDecode(bits) {
+  const pad=[...bits.slice(0,FEC_BITS)];
+  while(pad.length<FEC_BITS) pad.push(-1);
+  const nibs=[];
+  for(let i=0;i<10;i++){
+    const w=pad.slice(i*7,i*7+7).map(b=>b<0?0:b);
+    let cw=0; for(const b of w) cw=(cw<<1)|b;
+    nibs.push(hammingDec(cw));
+  }
+  const pay=[];
+  for(let j=0;j<5;j++) pay.push((nibs[j*2]<<4)|nibs[j*2+1]);
+  return [pay];
+}
+
+// ─── CRC-8 (poly 0x31) ─────────────────────────────────────────
+function crc8(b) {
+  let c=0xFF;
+  for(const x of b){ c^=x; for(let i=0;i<8;i++) c=(c&0x80)?((c<<1)^0x31)&0xFF:(c<<1)&0xFF; }
+  return c;
+}
+
+// ─── Validate ──────────────────────────────────────────────────
+function validate(pay) {
+  if(!pay||pay.length<5) return [null,'short'];
+  if(pay[0]!==0xA5)      return [null,'magic'];
+  if(crc8(pay.slice(0,4))!==pay[4]) return [null,'crc'];
+  const v=(pay[1]<<16)|(pay[2]<<8)|pay[3];
+  return v<=999999?[v,'ok']:[null,'range'];
+}
+
+// ─── UI Helpers ────────────────────────────────────────────────
+function updateLED(on) {
+  document.getElementById('led-dot').className   = on ? 'on' : '';
+  document.getElementById('led-label').textContent = on ? 'LED ON' : 'LED OFF';
+}
+
+function setStateTxt(s) {
+  const labels={WAIT:'WAITING',PRE_ON:'PREAMBLE ON',PRE_OFF:'PREAMBLE OFF',
+                READ:'READING DATA',GAP:'PACKET GAP',DONE:'RECEIVED'};
+  document.getElementById('state-txt').textContent = labels[s]||s;
+}
+
+function updatePips() {
+  for(let i=0;i<3;i++){
+    const el=document.getElementById('pip'+i);
+    el.className='pip'+(i<pass-1?' done':i===pass-1?' active':'');
+  }
+}
+
+function showTotp(code) {
+  const el=document.getElementById('totp-code');
+  el.textContent=code; el.classList.add('active');
+  document.getElementById('totp-time').textContent='Received '+new Date().toLocaleTimeString();
+  document.getElementById('copy-btn').classList.add('visible');
+}
+
+function copyCode() {
+  if(!lastTotp) return;
+  navigator.clipboard.writeText(lastTotp);
+  const b=document.getElementById('copy-btn');
+  b.textContent='COPIED'; setTimeout(()=>b.textContent='COPY', 1500);
+}
+
+function reset() {
+  state=S.WAIT; stateAt=0; t0=0; hpIdx=0;
+  samples=[]; winVotes=[]; rawPasses=[]; pass=0; lastTotp=null;
+  document.getElementById('totp-code').textContent='------';
+  document.getElementById('totp-code').classList.remove('active');
+  document.getElementById('totp-time').textContent='--';
+  document.getElementById('copy-btn').classList.remove('visible');
+  document.getElementById('led-dot').className='';
+  [0,1,2].forEach(i=>document.getElementById('pip'+i).className='pip');
+  setStateTxt('WAIT');
+}
+</script>
+</body>
+  </html>
+
